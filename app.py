@@ -1,151 +1,66 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+import io
 
-# Setup halaman
-st.set_page_config(page_title="Dashboard Terminal Barang Internasional", layout="wide")
+st.set_page_config(page_title="Dashboard Terminal Barang Internasional",
+                   layout="wide")
+
 st.title("📊 Dashboard Terminal Barang Internasional")
 
-# Upload file Excel
+# Upload Excel
 uploaded_file = st.file_uploader("Unggah file Excel", type=["xlsx"])
+
 if uploaded_file:
-    # Baca data
-    df = pd.read_excel(uploaded_file, sheet_name="Sheet1")
+    try:
+        df = pd.read_excel(uploaded_file, sheet_name=0, engine="openpyxl")
+        st.success("✅ File berhasil dibaca!")
 
-    # Bersihkan baris kosong
-    df = df.dropna(how="all").reset_index(drop=True)
+        # --- Sidebar filter ---
+        st.sidebar.header("🔎 Filter Data")
 
-    # Konversi kolom tanggal
-    if "Update Progres Tindak Lanjut" in df.columns:
-        df["Update Progres Tindak Lanjut"] = pd.to_datetime(df["Update Progres Tindak Lanjut"], errors="coerce")
-    if "Update Progres Tindak Lanjut.1" in df.columns:
-        df["Update Progres Tindak Lanjut.1"] = pd.to_datetime(df["Update Progres Tindak Lanjut.1"], errors="coerce")
+        # Buat dropdown filter (opsional tergantung kolom yang ada di Excel)
+        filters = {}
+        for col in df.select_dtypes(include="object").columns:
+            options = df[col].dropna().unique()
+            selected = st.sidebar.multiselect(f"Pilih {col}", options, default=options)
+            filters[col] = selected
 
-    # Sidebar filter
-    st.sidebar.header("🔎 Filter")
-    selected_status = st.sidebar.multiselect(
-        "Pilih Status Operasional TBI:",
-        options=df["Status Operasional TBI"].dropna().unique(),
-        default=df["Status Operasional TBI"].dropna().unique()
-    )
+        # Terapkan filter
+        df_filtered = df.copy()
+        for col, selected in filters.items():
+            df_filtered = df_filtered[df_filtered[col].isin(selected)]
 
-    selected_progress = st.sidebar.multiselect(
-        "Pilih Status Pemenuhan Persyaratan:",
-        options=df["Selesai/Belum Selesai"].dropna().unique(),
-        default=df["Selesai/Belum Selesai"].dropna().unique()
-    )
+        st.subheader("📋 Tabel Data")
+        st.dataframe(df_filtered, use_container_width=True)
 
-    selected_tbi = st.sidebar.multiselect(
-        "Pilih Terminal Barang Internasional:",
-        options=df["Nama Terminal Barang Internasional (TBI)"].dropna().unique(),
-        default=df["Nama Terminal Barang Internasional (TBI)"].dropna().unique()
-    )
+        # --- Chart ---
+        st.subheader("📈 Visualisasi Data")
 
-    # Terapkan filter
-    df_filtered = df[
-        (df["Status Operasional TBI"].isin(selected_status)) &
-        (df["Selesai/Belum Selesai"].isin(selected_progress)) &
-        (df["Nama Terminal Barang Internasional (TBI)"].isin(selected_tbi))
-    ]
+        # Pie chart untuk salah satu kolom kategori
+        if len(df_filtered.columns) > 1:
+            col_category = st.selectbox("Pilih kolom kategori untuk Pie Chart",
+                                        df_filtered.select_dtypes(include="object").columns)
+            fig_pie = px.pie(df_filtered, names=col_category,
+                             title=f"Distribusi berdasarkan {col_category}")
+            st.plotly_chart(fig_pie, use_container_width=True)
 
-    # ======================
-    # 📌 Summary Metrics
-    # ======================
-    st.markdown("### 📦 Ringkasan Data")
+        # --- Download hasil filter ---
+        if not df_filtered.empty:
+            output = io.BytesIO()
+            df_filtered.to_excel(output, index=False, engine="openpyxl")
+            output.seek(0)
 
-    col1, col2, col3, col4 = st.columns(4)
+            st.download_button(
+                label="📥 Download data Excel",
+                data=output,
+                file_name="data_filtered.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
 
-    with col1:
-        st.metric("Total TBI", df_filtered["Nama Terminal Barang Internasional (TBI)"].nunique())
-
-    with col2:
-        beroperasi = df_filtered[df_filtered["Status Operasional TBI"].str.contains("Operasi", case=False, na=False)]
-        st.metric("TBI Beroperasi", beroperasi["Nama Terminal Barang Internasional (TBI)"].nunique())
-
-    with col3:
-        selesai = df_filtered[df_filtered["Selesai/Belum Selesai"].str.contains("Selesai", case=False, na=False)]
-        st.metric("Progres Selesai", selesai["Nama Terminal Barang Internasional (TBI)"].nunique())
-
-    with col4:
-        belum = df_filtered[df_filtered["Selesai/Belum Selesai"].str.contains("Belum", case=False, na=False)]
-        st.metric("Progres Belum Selesai", belum["Nama Terminal Barang Internasional (TBI)"].nunique())
-
-    # ======================
-    # 📌 Pie Charts
-    # ======================
-    col1, col2 = st.columns(2)
-
-    with col1:
-        fig_status = px.pie(
-            df_filtered,
-            names="Status Operasional TBI",
-            title="Distribusi Status Operasional TBI",
-            hole=0.4
-        )
-        st.plotly_chart(fig_status, use_container_width=True)
-
-    with col2:
-        fig_progress = px.pie(
-            df_filtered,
-            names="Selesai/Belum Selesai",
-            title="Progres Pemenuhan Persyaratan",
-            hole=0.4
-        )
-        st.plotly_chart(fig_progress, use_container_width=True)
-
-    # ======================
-    # 📌 Tren Progres
-    # ======================
-    st.markdown("### 📈 Tren Update Progres per TBI")
-
-    if "Update Progres Tindak Lanjut" in df.columns:
-        df_trend = df_filtered.copy()
-        df_trend = df_trend.melt(
-            id_vars=["Nama Terminal Barang Internasional (TBI)"],
-            value_vars=["Update Progres Tindak Lanjut", "Update Progres Tindak Lanjut.1"],
-            var_name="Jenis Update",
-            value_name="Tanggal Update"
-        )
-        df_trend = df_trend.dropna(subset=["Tanggal Update"])
-
-        if not df_trend.empty:
-            if len(selected_tbi) == 1:
-                # Line chart jika hanya 1 TBI dipilih
-                fig_trend = px.line(
-                    df_trend.sort_values("Tanggal Update"),
-                    x="Tanggal Update",
-                    y="Jenis Update",
-                    markers=True,
-                    title=f"Timeline Update Progres - {selected_tbi[0]}"
-                )
-            else:
-                # Scatter plot jika lebih dari 1 TBI
-                fig_trend = px.scatter(
-                    df_trend,
-                    x="Tanggal Update",
-                    y="Nama Terminal Barang Internasional (TBI)",
-                    color="Jenis Update",
-                    title="Timeline Update Progres TBI",
-                    symbol="Jenis Update"
-                )
-
-            st.plotly_chart(fig_trend, use_container_width=True)
-        else:
-            st.info("Belum ada data tanggal progres untuk divisualisasikan.")
-
-    # ======================
-    # 📌 Tabel Data
-    # ======================
-    st.markdown("### 📋 Tabel Detail")
-    st.dataframe(df_filtered, use_container_width=True)
-
-    # Unduh hasil filter
-    st.download_button(
-        label="💾 Unduh Data Filtered (Excel)",
-        data=df_filtered.to_excel(index=False, engine='openpyxl'),
-        file_name="data_filtered.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    )
-
+    except Exception as e:
+        st.error(f"❌ Gagal membaca file: {e}")
 else:
-    st.info("Silakan unggah file Excel terlebih dahulu.")
+    st.info("Silakan unggah file Excel untuk mulai.")
+
+
